@@ -1,141 +1,372 @@
-# EvidenceLens: Hybrid Evidence Retrieval for Scientific Claims
+# EvidenceLens
 
-[![Information Retrieval](https://img.shields.io/badge/Course-IT550_IR-blue.svg)](#)
-[![Benchmark](https://img.shields.io/badge/Benchmark-SciFact_%7C_BEIR-green.svg)](#)
-[![Python](https://img.shields.io/badge/Python-3.9%2B-brightgreen.svg)](#)
-[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](#)
+**Hybrid Evidence Retrieval & Sentence-Level Rationale Extraction for Scientific Claims**
 
-> **EvidenceLens** is a scientific information retrieval system designed to bridge the vocabulary gap between user-formulated claims and technical research literature by combining sparse keyword retrieval (BM25) and dense semantic vector search with Reciprocal Rank Fusion (RRF).
+[![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![Benchmark: BEIR SciFact](https://img.shields.io/badge/Benchmark-BEIR%20SciFact-0F766E)](https://github.com/allenai/scifact)
+[![Research Basis: DOI 10.1145/3582426](https://img.shields.io/badge/DOI-10.1145%2F3582426-1E3A8A)](https://doi.org/10.1145/3582426)
+[![Tests: 19 Passed](https://img.shields.io/badge/Tests-19%20Passed%20%288%20Suites%29-16A34A)](tests)
+[![License: MIT](https://img.shields.io/badge/License-MIT-475569)](#license)
 
----
-
-## 📌 Problem & Motivation
-
-Scientific literature and general user queries frequently describe identical concepts with vastly differing terminology:
-- **User Claim / Query:** *"heart attack prevention"*
-- **Scientific Literature:** *"myocardial infarction risk reduction"*
-
-Keyword-only approaches (like traditional BM25) struggle with synonyms, paraphrasing, and semantic context, while purely dense embedding approaches may miss exact scientific terms, gene names, chemical compounds, and rare keywords.
-
-**EvidenceLens** solves this by implementing a **hybrid multi-stage retrieval architecture**:
-1. **Literature Evidence Retrieval:** Given an input claim, rank research-paper abstracts from the corpus.
-2. **Evidence Candidate Extraction:** Surface the most salient candidate sentences within the top-ranked abstracts.
-
-*(Note: Scope focuses on evidence retrieval and candidate ranking rather than truth/falsity classification).*
+EvidenceLens is a modular, reproducible scientific Information Retrieval (IR) engine that retrieves relevant biomedical abstracts for natural-language scientific claims and isolates candidate rationale sentences with safe term highlighting. Grounded in the unified lexical–semantic matching framework of **Lin & Lin (ACM TOIS 2023, [`10.1145/3582426`](https://doi.org/10.1145/3582426))**, it pairs a production **BM25 + Contrastive Bi-Encoder + Weighted RRF** pipeline with native single-model **Dense Hybrid Representations (`castorini/dhr`)** and a two-stage batched sentence extractor.
 
 ---
 
-## 🏗️ System Architecture
+## Table of Contents
+
+- [Problem Statement & Retrieval Scope](#problem-statement--retrieval-scope)
+- [System Architecture](#system-architecture)
+  - [1. End-to-End Two-Stage Retrieval & Offline Indexing](#1-end-to-end-two-stage-retrieval--offline-indexing)
+  - [2. Internal Dense Hybrid Representation Architecture (`dhr.py`)](#2-internal-dense-hybrid-representation-architecture-dhrpy)
+  - [3. Online Query Execution & Stage 2 Extraction Sequence](#3-online-query-execution--stage-2-extraction-sequence)
+  - [4. Validation-First Reproducibility Workflow](#4-validation-first-reproducibility-workflow)
+- [Core Retrieval & NLP Design](#core-retrieval--nlp-design)
+- [Benchmark Results (BEIR SciFact)](#benchmark-results-beir-scifact)
+- [Repository Structure](#repository-structure)
+- [Installation & Usage](#installation--usage)
+- [Configuration & Verification](#configuration--verification)
+- [References](#references)
+
+---
+
+## Problem Statement & Retrieval Scope
+
+Scientific claims and peer-reviewed abstracts exhibit a **dual retrieval failure mode** when served by any single ranking paradigm:
+
+1. **Vocabulary Mismatch (Sparse Lexical Alone):** Claims phrased in everyday medical terms (e.g., *"heart attack prevention"*) share zero lexical overlap with research abstracts phrased clinically (e.g., *"myocardial infarction risk reduction"*).
+2. **Entity & Negation Dilution (Dense Bi-Encoders Alone):** Compressing an entire ~215-word abstract into a single 384-dimensional vector dilutes exact rare identifiers (`miR-145` vs. `miR-21`, `UreA`, `UreB`, `UCB T cells`, `Vitamin D`) and negation cues (`not`, `without`, `against`).
+
+EvidenceLens resolves both failure modes with a **two-stage architecture** across four selectable retrieval modes (`hybrid`, `dhr`, `bm25`, `dense`):
+- **Stage 1 (Abstract Retrieval):** Combines exact sparse lexical signals with contrastive dense representations—either via Weighted Reciprocal Rank Fusion (`BM25 + BGE-small`) or single-model Dense Hybrid Representations (`DeLADE+[CLS]` / `Aggretriever`).
+- **Stage 2 (Candidate Rationale Extraction):** Scores and highlights individual sentences inside the top-$K$ retrieved abstracts using a convex blend of dense cosine similarity and claim-token overlap.
+
+> **Scope Note:** EvidenceLens focuses strictly on **evidence abstract retrieval and candidate rationale sentence ranking** for human verification. Automated claim veracity / NLI classification (`SUPPORTS` / `REFUTES` / `NEI`) is intentionally outside v0.1.0 scope.
+
+---
+
+## System Architecture
+
+### 1. End-to-End Two-Stage Retrieval & Offline Indexing
+
+EvidenceLens decouples offline corpus preparation and cryptographic artifact caching from low-latency online claim execution inside [`EvidenceLensEngine`](src/evidencelens/pipeline.py).
 
 ```mermaid
-flowchart TD
-    Claim["Scientific Claim Query"] --> BM25["Sparse Retrieval (BM25)"]
-    Claim --> Dense["Dense Retrieval (SentenceTransformers + FAISS)"]
-    
-    Corpus[("SciFact / BEIR Corpus")] --> BM25
-    Corpus --> Dense
-    
-    BM25 -->|"Ranked List 1"| RRF["Reciprocal Rank Fusion (RRF)"]
-    Dense -->|"Ranked List 2"| RRF
-    
-    RRF --> TopAbstracts["Top-k Relevant Abstracts"]
-    TopAbstracts --> SnippetExtractor["Candidate Evidence Sentence Extraction"]
-    SnippetExtractor --> UI["Interactive Search Interface (Streamlit)"]
+flowchart TB
+    subgraph Offline["Offline Corpus Ingestion & Index Caching"]
+        direction LR
+        Raw[("BEIR SciFact<br/>5,183 Abstracts")] --> Loader["scifact_loader.py<br/>Protected Decimal & Abbrev.<br/>Sentence Segmentation"]
+        Loader --> BM25Idx["BM25Retriever<br/>Okapi Inverted Index<br/>(k1=0.9, b=0.75, negations kept)"]
+        Loader --> DenseEnc["SentenceTransformerEncoder<br/>BAAI/bge-small-en-v1.5 (384-d)<br/>L2 Normalize"] --> FAISSIdx[("FAISS Index + Cache<br/>IndexFlatIP / IndexIVFFlat<br/>SHA-256 manifest.json")]
+        Loader --> DHREnc["DHREncoder (castorini/dhr)<br/>Chunked MLM + LinearPooler<br/>Resumable Checkpoint (.npz)"] --> DHRCache[("DHR Artifacts + FAISS<br/>lex_values, lex_indices, sem_vecs<br/>SHA-256 manifest.json")]
+    end
+
+    subgraph Online["Online Two-Stage Query Execution (EvidenceLensEngine.search)"]
+        direction LR
+        Claim["Scientific Claim Query"] --> Router{"Retrieval Mode"}
+        Router -->|"hybrid"| S1BM25["Stage 1A: BM25<br/>Top-100 Sparse List"]
+        Router -->|"hybrid"| S1Dense["Stage 1B: FAISS IP<br/>Asymmetric Query Prefix<br/>Top-100 Dense List"]
+        S1BM25 --> RRF["Weighted RRF<br/>k=20, w_bm25=0.3, w_dense=0.7<br/>Deterministic Tie-Break"]
+        S1Dense --> RRF
+        Router -->|"dhr"| S1DHR["DHRRetriever<br/>FAISS IP Shortlist + GIP Rerank<br/>s_lex + lambda * s_sem"]
+        Router -->|"bm25 / dense"| S1Single["Single-Retriever Baseline"]
+        RRF --> TopDocs["Top-K Candidate Abstracts"]
+        S1DHR --> TopDocs
+        S1Single --> TopDocs
+        TopDocs --> Stage2["EvidenceExtractor<br/>Single Batched Sentence Encode<br/>alpha * sem + (1 - alpha) * lex<br/>html.escape + ev-mark"]
+        Stage2 --> UI["SearchResponse -> Streamlit UI<br/>Provenance Pills + Highlighted Rationale"]
+    end
+
+    BM25Idx -.-> S1BM25
+    FAISSIdx -.-> S1Dense
+    DHRCache -.-> S1DHR
+    BM25Idx -.-> S1Single
+    FAISSIdx -.-> S1Single
 ```
 
-### Retrieval Components
-- **BM25 Sparse Retrieval:** Ranks documents using term frequency, inverse document frequency (IDF), rare scientific terms, and document length normalization.
-- **Dense Semantic Retrieval:** Computes dense vector representations of claims and abstracts using pretrained bi-encoders (`SentenceTransformers`) indexed with **FAISS**.
-- **Reciprocal Rank Fusion (RRF):** Combines rank positions from BM25 and dense retrieval robustly without requiring calibrated raw score normalization:
-  $$RRF\_Score(d) = \sum_{m \in M} \frac{1}{k + r_m(d)}$$
-  *(where $r_m(d)$ is the rank of document $d$ in system $m$, and $k$ is a smoothing constant, typically $60$).*
+---
+
+### 2. Internal Dense Hybrid Representation Architecture (`dhr.py`)
+
+[`src/evidencelens/retrieval/dhr.py`](src/evidencelens/retrieval/dhr.py) implements inference for **Dense Hybrid Representations (DHR)** from **Lin & Lin (2023, [`10.1145/3582426`](https://doi.org/10.1145/3582426))**, supporting both **`DeLADE+[CLS]`** (`jacklin/DeLADE-CLS-P`) and **`Aggretriever`** (`jacklin/DistilBERT-AGG`) checkpoints within one unified pipeline:
+
+```mermaid
+flowchart LR
+    Text["Claim or Document Text"] --> Tok["HF AutoTokenizer<br/>Length-Sorted Batching<br/>max_length=512"]
+    Tok --> LM["Transformer MaskedLM Backbone<br/>BERT / DistilBERT"]
+
+    LM -->|"seq_hidden[:, 0]"| Pooler["LinearPooler (pooler.pt)<br/>linear_q / linear_p"]
+    Pooler --> SemVec["Dense Semantic Vector<br/>sem_vecs (R^128)"]
+
+    LM -->|"seq_hidden[:, 1:]"| ChunkedMLM["_chunked_mlm_max_vocab<br/>softmax(MLM logits) * TermWeightTrans<br/>Token Max-Pool -> R^30522"]
+
+    ChunkedMLM -->|"variant = 'delade'"| Densify["cal_remove_dim + densify_lexical<br/>Strided Max-Pooling (dims=768)"]
+    Densify --> DeladeOut["lex_values (float32, 768-d)<br/>lex_indices (int16, 768-d)"]
+
+    ChunkedMLM -->|"variant = 'agg'"| Aggregate["aggregate_lexical (full=True)<br/>Signed Even/Odd Bucket Folding<br/>dims=640"]
+    Aggregate --> AggOut["Signed lex_values (float32, 640-d)<br/>lex_indices = None"]
+
+    DeladeOut --> FAISS_Short["FAISS IndexFlatIP Shortlist<br/>concat(lex_values, lambda * sem_vecs)<br/>Top gip_rerank_k (1000)"]
+    SemVec --> FAISS_Short
+    FAISS_Short --> GIP["Exact Generalized Inner Product<br/>Mask: doc_lex_idx == q_lex_idx<br/>Eliminates Bucket Collisions"]
+
+    AggOut --> FAISS_Agg["Exact FAISS IndexFlatIP<br/>concat(lex_values, lambda * sem_vecs)"]
+    SemVec --> FAISS_Agg
+
+    GIP --> ScoreOut["DHRScoredDoc<br/>score = lexical_score + lambda * semantic_score<br/>Full Lexical / [CLS] Breakdown in UI"]
+    FAISS_Agg --> ScoreOut
+```
+
+**Key Internal Optimizations in `dhr.py`:**
+- **Memory-Bounded Lexical Projection (`_chunked_mlm_max_vocab`):** Evaluates the vocabulary projection (`vocab_size = 30,522`) over slices of `token_chunk_size = 512` non-padding tokens rather than materializing `(batch, seq_len, vocab_size)` tensors in RAM.
+- **Collision-Free GIP Reranking:** When `variant == "delade"`, FAISS `IndexFlatIP` efficiently shortlists top `gip_rerank_k = 1000` candidates (or full brute-force when `gip_rerank_k <= 0`), after which exact coordinate-bucket equality (`self.lex_indices[cands] == q_lex_idxs`) eliminates cross-token hash collisions.
+- **Resumable Disk Checkpointing (`_encode_with_checkpoint`):** Long CPU corpus encoding writes atomic `.npz` checkpoints every 256 documents and persists SHA-256-verified `lex_values.npy`, `lex_indices.npy`, `sem_vecs.npy`, and `manifest.json` under `artifacts/dhr/`.
 
 ---
 
-## 📚 Interactive Curriculum (Jupyter Notebooks)
+### 3. Online Query Execution & Stage 2 Extraction Sequence
 
-All lessons are provided as fully interactive Jupyter notebooks in the [`notebooks/`](./notebooks) directory. Every notebook includes:
-- **Core Concept Lectures:** Theoretical intuition and KaTeX mathematical formulations.
-- **Runnable Code Demonstrations:** Real scientific claim/abstract retrieval examples.
-- **Problem-Solving Exercise Cells:** Hands-on tasks where you implement the key algorithmic step yourself (`### YOUR CODE HERE ###`).
-- **Target Output Specifications:** Exact numerical and text outputs for you to match.
-- **Automated Self-Verification Cells:** Pre-built test assertions that validate your solution instantly.
+[`EvidenceLensEngine.search()`](src/evidencelens/pipeline.py) preserves per-retriever rank provenance alongside wall-clock telemetry (`retrieval_ms`, `evidence_ms`, `total_ms`) and isolates evidence sentences in a single batched bi-encoder pass.
 
-| # | Notebook | Focus Area | Exercise / Target Task |
-|---|----------|------------|------------------------|
-| **01** | [`01_text_preprocessing_basics.ipynb`](./notebooks/01_text_preprocessing_basics.ipynb) | Text Normalization & Vocabulary Gap | Custom Scientific Preprocessor & Jaccard Overlap Retriever |
-| **02** | [`02_tfidf_vector_space_model.ipynb`](./notebooks/02_tfidf_vector_space_model.ipynb) | TF-IDF & Vector Space Model | Sublinear TF-IDF (`1 + ln(tf)`) & Cosine Search Engine |
-| **03** | [`03_bm25_retrieval_from_scratch.ipynb`](./notebooks/03_bm25_retrieval_from_scratch.ipynb) | Okapi BM25 & Saturation | Parameter Analysis ($k_1$, $b$) with Document Length Penalties |
-| **04** | [`04_word_embeddings_and_semantic_spaces.ipynb`](./notebooks/04_word_embeddings_and_semantic_spaces.ipynb) | Dense Semantic Geometry | IDF-Weighted Centroid Document Vectors & Cosine Search |
-| **05** | [`05_sentence_transformers_and_dense_retrieval.ipynb`](./notebooks/05_sentence_transformers_and_dense_retrieval.ipynb) | SBERT Bi-Encoders | Full Dense Retriever & Cosine Ranking Pipeline |
-| **06** | [`06_vector_search_with_faiss.ipynb`](./notebooks/06_vector_search_with_faiss.ipynb) | Exact vs Approximate Search | IVF Index Clustering, `nprobe` Tuning & Recall@K Evaluator |
-| **07** | [`07_hybrid_search_and_rrf.ipynb`](./notebooks/07_hybrid_search_and_rrf.ipynb) | Reciprocal Rank Fusion | Weighted RRF Fusion Engine combining BM25 & Dense lists |
-| **08** | [`08_ir_evaluation_metrics.ipynb`](./notebooks/08_ir_evaluation_metrics.ipynb) | IR Benchmarking | nDCG@K, Recall@K, and MRR@K Calculator from Scratch |
-| **09** | [`09_scifact_dataset_and_beir.ipynb`](./notebooks/09_scifact_dataset_and_beir.ipynb) | SciFact & BEIR Format | Corpus Parser, Sentence Extraction & Qrels Coverage Checker |
-| **10** | [`10_dense_hybrid_representations_dhr.ipynb`](./notebooks/10_dense_hybrid_representations_dhr.ipynb) | Dense Hybrid Representations ([`castorini/dhr`](https://github.com/castorini/dhr), `10.1145/3582426`) | Strided Lexical `densify`, Collision-Free GIP & `[CLS]` Fusion |
-| **11** | [`11_evidence_sentence_extraction.ipynb`](./notebooks/11_evidence_sentence_extraction.ipynb) | Rationale Extraction (Slide 3) | Fine-Grained Sentence Scorer & HTML Snippet Highlighter |
-| **12** | [`12_end_to_end_evidencelens_pipeline_and_ui.ipynb`](./notebooks/12_end_to_end_evidencelens_pipeline_and_ui.ipynb) | End-to-End System | Complete `EvidenceLensEngine` Integration & Streamlit UI Formatter |
+```mermaid
+sequenceDiagram
+    actor User as Streamlit UI
+    participant Engine as EvidenceLensEngine
+    participant BM25 as BM25Retriever
+    participant Dense as DenseRetriever (FAISS)
+    participant RRF as reciprocal_rank_fusion
+    participant Ext as EvidenceExtractor
 
----
-
-## 📊 Evaluation & Benchmarking
-
-The system is evaluated against gold-standard scientific IR benchmarks:
-- **Datasets:** [SciFact](https://github.com/allenai/scifact) (Wadden et al., EMNLP 2020) and [BEIR](https://github.com/beir-cellar/beir) (`5,183` abstracts; `809` validation queries on `train`; `300` held-out queries on `test`).
-- **Validation-First Protocol:** Hyperparameters and candidate dense encoders (`all-MiniLM-L6-v2` vs `BAAI/bge-small-en-v1.5`) were selected strictly on the `train` split, locked in [`configs/locked.yaml`](./configs/locked.yaml), and evaluated once on the held-out `test` split.
-
-### Held-Out Test Split Results (`test`, 300 Claims)
-
-| Method | nDCG@10 | Recall@10 | MRR@10 | nDCG@5 | Recall@20 | Mean Latency (ms/q) |
-|---|---:|---:|---:|---:|---:|---:|
-| BM25 (`k1=0.9`, `b=0.75`) | 0.6663 | 0.7841 | 0.6357 | 0.6463 | 0.8226 | 34.05 |
-| Dense (`BAAI/bge-small-en-v1.5`) | 0.7057 | 0.8296 | 0.6725 | 0.6823 | 0.8763 | 56.10 |
-| **Hybrid RRF** (`k=20`, `w_bm25=0.3`, `w_dense=0.7`) | **0.7211** | **0.8612** | **0.6837** | **0.6914** | **0.9009** | 90.85 |
-
-*(Full reproducibility outputs are saved in [`reports/validation_results.json`](./reports/validation_results.json), [`reports/test_evaluation.json`](./reports/test_evaluation.json), and [`reports/evaluation_summary.md`](./reports/evaluation_summary.md)).*
+    User->>Engine: search(claim, mode="hybrid", top_k=5)
+    par Stage 1A (Sparse) and Stage 1B (Dense)
+        Engine->>BM25: retrieve(claim, top_k=fusion_depth=100)
+        BM25-->>Engine: Top-100 ScoredDoc list (~34 ms)
+    and
+        Engine->>Dense: retrieve(claim, top_k=fusion_depth=100)
+        Note right of Dense: Prepends BGE query_prefix,<br/>L2-normalizes, searches IndexFlatIP
+        Dense-->>Engine: Top-100 ScoredDoc list (~56 ms)
+    end
+    Engine->>RRF: reciprocal_rank_fusion(bm25, dense, k=20, w=0.3/0.7)
+    RRF-->>Engine: Top-K HybridCandidate with provenance (~0.57 ms)
+    Engine->>Ext: extract_for_documents(claim, top_docs, alpha=0.7, top_n=1)
+    Note right of Ext: Flattens all sentences across top-K docs,<br/>runs 1 batched encode(), blends<br/>0.7 * clip(dot,0,1) + 0.3 * lexical_overlap
+    Ext->>Ext: highlight_sentence_html() -> html.escape BEFORE mark-tag wrap
+    Ext-->>Engine: Ranked EvidenceSentence per abstract
+    Engine-->>User: SearchResponse (hits, provenance pills, stage timings)
+```
 
 ---
 
-## 🛠️ Tech Stack
+### 4. Validation-First Reproducibility Workflow
 
-- **Core Language:** Python 3.9+
-- **Sparse Search:** `rank-bm25`
-- **Dense Embeddings & Vector Index:** `SentenceTransformers` (`BAAI/bge-small-en-v1.5`, `all-MiniLM-L6-v2`), `FAISS` (`IndexFlatIP` / `IndexIVFFlat`)
-- **Data & Evaluation:** `beir`, `pytrec_eval-terrier`, `pytest`
-- **Web UI:** `Streamlit`
+Hyperparameter selection, configuration locking, and held-out benchmarking are strictly separated by CLI scripts in [`scripts/`](scripts) to prevent test-split leakage.
+
+```mermaid
+flowchart LR
+    DefaultCfg["configs/default.yaml"] --> DL["scripts/download_data.py<br/>Verify 5,183 docs, 0 split overlap"]
+    DL --> Build["scripts/build_indexes.py<br/>Cache Dense FAISS & DHR Artifacts"]
+    Build --> Val["scripts/run_validation.py<br/>train Split (N = 809 Queries)"]
+    Val -->|"Lexicographic winner:<br/>(nDCG@10, Recall@10, MRR@10)"| Locked["configs/locked.yaml +<br/>reports/validation_results.json"]
+    Locked -->|"Single held-out pass"| Eval["scripts/run_evaluation.py<br/>test Split (N = 300 Queries)"]
+    Eval --> Reports["reports/test_evaluation.json +<br/>reports/evaluation_summary.md"]
+    Locked --> App["app/streamlit_app.py<br/>Interactive Search & Benchmark Dashboard"]
+    Reports --> App
+```
 
 ---
 
-## ⚡ Quickstart & Reproducibility
+## Core Retrieval & NLP Design
+
+| Component | Module | Mechanism & Key Hyperparameters |
+|---|---|---|
+| **Scientific Tokenization** | [`preprocessing.py`](src/evidencelens/retrieval/preprocessing.py) | Regex `[a-z0-9]+` with domain stopwords excluding single-letter biomedical terms (`d`, `t`, `mir`) and optional negation retention (`against`, `neither`, `no`, `nor`, `not`, `without`). |
+| **Sentence Segmentation** | [`scifact_loader.py`](src/evidencelens/data/scifact_loader.py) | Protects decimal figures (`0.88`, `p < 0.05`) and scientific abbreviations (`Dr.`, `Fig.`, `Eq.`, `et al.`, `i.e.`, `e.g.`, `vs.`) with placeholder masking before NLTK Punkt / regex splitting. |
+| **Sparse Lexical Retrieval** | [`bm25.py`](src/evidencelens/retrieval/bm25.py) | `BM25Okapi` over concatenated `title + abstract` with tuned validation parameters `k1=0.9`, `b=0.75`, `remove_stopwords=true`, `keep_negations=true`. |
+| **Dense Bi-Encoder & FAISS** | [`dense.py`](src/evidencelens/retrieval/dense.py) | Asymmetric query prefixing for `BAAI/bge-small-en-v1.5` (`384-d`), safe zero-guarded L2 normalization, exact `IndexFlatIP` or approximate `IndexIVFFlat` (`nlist=64`, `nprobe=8`), SHA-256 `manifest.json` invalidation. |
+| **Weighted RRF** | [`rrf.py`](src/evidencelens/retrieval/rrf.py) | Computes $\text{RRF}(d) = \sum_{m} \frac{w_m}{k + r_m(d)}$ across `fusion_depth=100` (`k=20`, `w_bm25=0.3`, `w_dense=0.7`) with deterministic tie-breaking on best individual rank then document ID. |
+| **Dense Hybrid Rep. (DHR)** | [`dhr.py`](src/evidencelens/retrieval/dhr.py) | Native inference for `castorini/dhr` checkpoints (`jacklin/DeLADE-CLS-P`, `jacklin/DistilBERT-AGG`), combining chunked MLM lexical densification/aggregation with `[CLS]` projections and collision-free GIP reranking. |
+| **Stage 2 Evidence Extraction** | [`extractor.py`](src/evidencelens/evidence/extractor.py) | Computes $S_{\text{sent}}(s_i, Q) = \alpha \cdot \operatorname{clip}(\vec{v}_{s_i}\cdot \vec{u}_Q, 0, 1) + (1 - \alpha)\cdot \frac{\lvert T(s_i)\cap T(Q)\rvert}{\lvert T(Q)\rvert}$ ($\alpha=0.7$) across all top-$K$ sentences in a single batched encoder call, escaping HTML entities before inserting `<mark class="ev-mark">` tags. |
+| **IR Metrics & Parity** | [`metrics.py`](src/evidencelens/evaluation/metrics.py) | Exact `nDCG@K`, `Recall@K`, and `MRR@K` ($K \in \{5, 10, 20\}$) verified against `pytrec_eval-terrier` on the 300-query test set and 809-query validation set. |
+
+---
+
+## Benchmark Results (BEIR SciFact)
+
+All production hyperparameters were selected strictly on the BEIR SciFact **`train`** split (`809` claims, `5,183` abstracts) via 38 validation sweeps (12 BM25 configurations, 2 bi-encoder models, 24 RRF configurations), frozen into [`configs/locked.yaml`](configs/locked.yaml), and evaluated in one pass on the zero-overlap **`test`** split (`300` claims).
+
+### Held-Out Test Split Performance (`test`, N = 300)
+
+| Method | nDCG@5 | nDCG@10 | nDCG@20 | Recall@10 | Recall@20 | MRR@10 | Mean / P95 Latency (ms/q) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| BM25 (Okapi: `k1=0.9`, `b=0.75`, `sw=true`) | 0.6463 | 0.6663 | 0.6769 | 0.7841 | 0.8226 | 0.6357 | 34.05 / 61.21 |
+| Dense (`BAAI/bge-small-en-v1.5`, `IndexFlatIP`) | 0.6823 | 0.7057 | 0.7181 | 0.8296 | 0.8763 | 0.6725 | 56.10 / 68.87 |
+| **Hybrid RRF (BM25 + Dense: `k=20`, `w=0.3/0.7`)** | **0.6914** | **0.7211** | **0.7314** | **0.8612** | **0.9009** | **0.6837** | **90.85 / 130.79** |
+| **Gain vs. BM25 / vs. Dense** | +0.0451 / +0.0091 | **+8.2%** / **+2.2%** | +0.0545 / +0.0133 | **+9.8%** / **+3.8%** | +0.0783 / +0.0246 | +0.0480 / +0.0112 | +0.57 ms RRF overhead |
+
+### Validation Encoder Selection (`train`, N = 809) & Paired Query Analysis (`test`, N = 300)
+
+- **Bi-Encoder Selection on Validation:** `BAAI/bge-small-en-v1.5` (`0.7477` nDCG@10, `0.8732` Recall@10, `0.7148` MRR@10) outperformed `sentence-transformers/all-MiniLM-L6-v2` (`0.6602` nDCG@10, `0.7856` Recall@10, `0.6262` MRR@10) by **+0.0875 nDCG@10 (+13.25% relative)** at the same 384-d index footprint, and Weighted RRF reached **0.7588 nDCG@10 / 0.9144 Recall@20** on validation.
+- **Paired Per-Query nDCG@10 Outcomes (`test`):**
+  - **Hybrid RRF vs. BM25:** `84` wins · `174` ties · `42` losses (**2.0:1** win–loss ratio)
+  - **Hybrid RRF vs. Dense:** `45` wins · `224` ties · `31` losses (**1.45:1** win–loss ratio)
+- **Qualitative Rescue Examples from [`reports/test_evaluation.json`](reports/test_evaluation.json):**
+  - **Consensus Promotion to Rank #1:** Claim `1245` (*"The one-child policy has been successful in lowering population growth."*) promoted from BM25 `0.3869` and Dense `0.6309` to **Hybrid `1.0000`**; Claim `75` (*"Active H. pylori urease ... UreA and UreB"*) promoted from `0.6309` / `0.6309` to **Hybrid `1.0000`**.
+  - **Deep-Pool Rescue into Top-10:** Claims `821` (*"N-terminal cleavage reduces..."*), `820` (*"N-terminal cleavage increases..."*), and `1316` (*"Transferred UCB T cells..."*) scored `0.0000` nDCG@10 in both individual retrievers, yet consensus within `fusion_depth=100` lifted them to **Hybrid `0.3333`**, **`0.3155`**, and **`0.3010`** respectively.
+
+> **Benchmark Status for `castorini/dhr`:** Native DHR inference (`DeLADE+[CLS]` and `Aggretriever`), disk caching, and evaluation hooks in [`run_validation.py`](scripts/run_validation.py) and [`run_evaluation.py`](scripts/run_evaluation.py) are implemented and unit-tested, while the committed [`reports/test_evaluation.json`](reports/test_evaluation.json) currently captures the locked BM25, BGE-Small, and Hybrid RRF evaluation run. Re-running `build_indexes.py`, `run_validation.py`, and `run_evaluation.py` with `dhr.enabled: true` populates full DHR SciFact comparison metrics.
+
+---
+
+## Repository Structure
+
+```text
+EvidenceLens/
+├── app/
+│   └── streamlit_app.py                  # Interactive 2-tab web UI (Evidence Search + Benchmark & Ablation)
+├── configs/
+│   ├── default.yaml                      # Default pipeline settings including dense & DHR model specs
+│   └── locked.yaml                       # Frozen validation winners evaluated on held-out test split
+├── reports/
+│   ├── validation_results.json           # Full 38-trial validation sweep results (809 train claims)
+│   ├── test_evaluation.json              # Locked held-out test metrics, paired stats, and rescue cases
+│   ├── evaluation_summary.md             # Auto-generated Markdown summary of held-out test results
+│   └── EvidenceLens_IT550_Project_Report.pdf  # Comprehensive technical project report
+├── scripts/
+│   ├── download_data.py                  # BEIR SciFact downloader & split/qrel coverage verifier
+│   ├── build_indexes.py                  # Pre-builds and SHA-256 caches Dense FAISS & DHR artifacts
+│   ├── run_validation.py                 # Grid sweeps on train split -> writes configs/locked.yaml
+│   └── run_evaluation.py                 # Single-pass held-out test benchmark -> reports/test_evaluation.json
+├── src/evidencelens/
+│   ├── config.py                         # Typed dataclasses (BM25Config, DenseConfig, DHRConfig, RRFConfig)
+│   ├── pipeline.py                       # Unified EvidenceLensEngine (hybrid / dhr / bm25 / dense + Stage 2)
+│   ├── data/scifact_loader.py            # Corpus loader & decimal/abbreviation-safe sentence splitter
+│   ├── retrieval/
+│   │   ├── base.py                       # ScoredDoc, HybridCandidate, EvidenceSentence, SearchHit, SearchResponse
+│   │   ├── preprocessing.py              # Scientific alphanumeric tokenizer & negation retention
+│   │   ├── bm25.py                       # BM25Okapi sparse retriever
+│   │   ├── dense.py                      # SentenceTransformerEncoder, FAISS Flat/IVF, SHA-256 manifest cache
+│   │   ├── dhr.py                        # castorini/dhr DHREncoder & DHRRetriever (DeLADE+[CLS] & Aggretriever)
+│   │   └── rrf.py                        # Weighted Reciprocal Rank Fusion with rank provenance
+│   ├── evidence/extractor.py             # Batched Stage 2 sentence scorer & XSS-safe HTML highlighter
+│   └── evaluation/
+│       ├── metrics.py                    # nDCG@K, Recall@K, MRR@K (parity-checked with pytrec_eval)
+│       └── evaluator.py                  # Timed benchmarking, paired win/tie/loss, qualitative extractor
+├── tests/                                # 8 pytest modules (19 unit, integration & Streamlit AppTest cases)
+├── .streamlit/config.toml                # Disables file watcher inspection of lazy PyTorch modules
+├── EvidenceLens_IT550_Project_Overview.pptx
+├── pyproject.toml                        # Package metadata (evidencelens v0.1.0) & pytest config
+└── requirements.txt                      # Exact pinned reproducibility dependencies
+```
+
+---
+
+## Installation & Usage
+
+### 1. Environment Setup
 
 ```powershell
-# 1. Create virtual environment (reusing installed ML packages) and install Streamlit + package
-python -m venv .venv --system-site-packages
+python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m pip install --no-deps -e .
+```
 
-# 2. Run offline unit and integration tests
-.\.venv\Scripts\python.exe -m pytest -v
+*(Note: Core dependencies are pinned in [`requirements.txt`](requirements.txt) for Python `>=3.9`, tested on Python `3.11.9` with `sentence-transformers==6.3.0`, `faiss-cpu==1.16.0`, `rank-bm25==0.2.2`, `torch==2.11.0`, and `streamlit==1.68.0`.)*
 
-# 3. Download BEIR SciFact and pre-build FAISS dense indexes
+### 2. Download Data & Pre-Build Retrieval Indexes
+
+```powershell
+# Download and verify BEIR SciFact (5,183 abstracts, 0 split overlap)
 .\.venv\Scripts\python.exe scripts\download_data.py
+
+# Pre-build and SHA-256 cache all Dense FAISS indexes and DHR indexes
 .\.venv\Scripts\python.exe scripts\build_indexes.py
 
-# 4. Select settings on validation split and run locked held-out test evaluation
-.\.venv\Scripts\python.exe scripts\run_validation.py
-.\.venv\Scripts\python.exe scripts\run_evaluation.py
+# Optional: build only Dense FAISS indexes (skip downloading DHR checkpoints)
+.\.venv\Scripts\python.exe scripts\build_indexes.py --skip-dhr --models bge-small
 
-# 5. Launch the interactive Streamlit web UI
+# Optional: build only a specific DHR checkpoint (dhr-delade or dhr-agg)
+.\.venv\Scripts\python.exe scripts\build_indexes.py --skip-dense --dhr-models dhr-delade
+```
+
+### 3. Validation Tuning & Held-Out Benchmarking
+
+```powershell
+# Run validation parameter sweeps on train split and update configs/locked.yaml
+.\.venv\Scripts\python.exe scripts\run_validation.py
+
+# Run single held-out evaluation pass on test split -> reports/test_evaluation.json
+.\.venv\Scripts\python.exe scripts\run_evaluation.py --config configs/locked.yaml
+```
+
+### 4. Launch the Interactive Web Application
+
+```powershell
 .\.venv\Scripts\streamlit.exe run app\streamlit_app.py
 ```
 
+The **Evidence Search** tab exposes live switching between **Hybrid (BM25 + Dense RRF)**, **DHR (`castorini/dhr · 10.1145/3582426`)**, **BM25**, and **Dense**, with interactive controls for `Top-K`, RRF constant `k`, `w_bm25`, `w_dense`, DHR semantic weight $\lambda$, and Stage 2 $\alpha$. The **Benchmark & Ablation** tab renders interactive metrics and locked configuration views directly from [`reports/`](reports).
+
+### 5. Programmatic Python API
+
+```python
+from evidencelens.pipeline import EvidenceLensEngine
+
+engine = EvidenceLensEngine.from_config("configs/locked.yaml")
+engine.warmup()
+
+# Run Stage 1 Hybrid RRF + Stage 2 Sentence Extraction
+response = engine.search(
+    "Vitamin D supplementation prevents heart attack.",
+    mode="hybrid",
+    top_k=5,
+)
+for hit in response.hits:
+    print(f"#{hit.rank} doc={hit.doc_id} RRF={hit.rrf_score:.4f} (BM25 #{hit.bm25_rank}, Dense #{hit.dense_rank})")
+    if hit.evidence_sentences:
+        print(f"  Evidence [{hit.evidence_sentences[0].score:.3f}]: {hit.evidence_sentences[0].text}")
+
+# Or run single-model Dense Hybrid Representation (castorini/dhr)
+dhr_response = engine.search(
+    "Vitamin D supplementation prevents heart attack.",
+    mode="dhr",
+    dhr_lamb=1.0,
+    top_k=5,
+)
+for hit in dhr_response.hits:
+    print(f"#{hit.rank} doc={hit.doc_id} DHR={hit.score:.4f} (lex={hit.dhr_lexical_score:.3f}, sem={hit.dhr_semantic_score:.3f})")
+```
+
 ---
 
-## 🚀 Roadmap
+## Configuration & Verification
 
-- [x] Problem formulation and system design
-- [x] SciFact corpus ingestion and BM25 baseline implementation
-- [x] Pretrained bi-encoder dense embedding pipeline & FAISS indexing
-- [x] Reciprocal Rank Fusion (RRF) hybrid ranking & ablation evaluation
-- [x] Evidence sentence snippet extractor
-- [x] Streamlit web UI demo and reproducibility package
+### Key Configuration Files
+- [`configs/locked.yaml`](configs/locked.yaml): Production-locked hyperparameters (`bm25`: `k1=0.9`, `b=0.75`, `remove_stopwords=true`, `keep_negations=true`; `dense`: `BAAI/bge-small-en-v1.5`, `index_type=flat`, `dim=384`; `rrf`: `k=20`, `w_bm25=0.3`, `w_dense=0.7`, `fusion_depth=100`; `evidence`: `alpha=0.7`, `top_sentences=1`).
+- [`configs/default.yaml`](configs/default.yaml): Full default configuration including `dhr` model specifications (`jacklin/DeLADE-CLS-P` with `variant: "delade"`, `lex_dim: 768`, `sem_dim: 128`, `gip_rerank_k: 1000`; `jacklin/DistilBERT-AGG` with `variant: "agg"`, `lex_dim: 640`, `sem_dim: 128`).
+
+### Automated Test Suite
+
+All core modules, DHR components, SHA-256 index caching, IR metric parity, XSS-safe evidence highlighting, and the headless Streamlit UI are verified offline via `pytest`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -v
+```
+
+Latest verification run: **19 passed across 8 test modules** (`test_dense_and_faiss.py`, `test_dhr.py`, `test_evidence_extractor.py`, `test_metrics.py`, `test_pipeline_integration.py`, `test_preprocessing_and_bm25.py`, `test_rrf.py`, `test_streamlit_app.py`).
+
+---
+
+## References
+
+1. **Lin, S.-C., & Lin, J. (2023).** *A Dense Representation Framework for Lexical and Semantic Matching.* ACM Transactions on Information Systems (TOIS), 41(4), Article 89, 1–29. DOI: [`10.1145/3582426`](https://doi.org/10.1145/3582426) (`arXiv:2206.09912`, [`castorini/dhr`](https://github.com/castorini/dhr)).
+2. **Wadden, D., Lin, S., Lo, K., Wang, L. L., van Zuylen, M., Cohan, A., & Hajishirzi, H. (2020).** *Fact or Fiction: Verifying Scientific Claims.* EMNLP 2020, 7534–7550.
+3. **Thakur, N., Reimers, N., Rücklé, A., Srivastava, A., & Gurevych, I. (2021).** *BEIR: A Heterogeneous Benchmark for Zero-shot Evaluation of Information Retrieval Models.* NeurIPS Datasets and Benchmarks.
+4. **Cormack, G. V., Clarke, C. L. A., & Buettcher, S. (2009).** *Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods.* ACM SIGIR 2009, 758–759.
+5. **Robertson, S., & Zaragoza, H. (2009).** *The Probabilistic Relevance Framework: BM25 and Beyond.* Foundations and Trends in Information Retrieval, 3(4), 333–389.
+6. **Xiao, S., Liu, Z., Zhang, P., & Muennighoff, N. (2023).** *C-Pack: Packaged Resources To Advance General Chinese Embedding (BGE-small-en-v1.5).* `arXiv:2309.07597`.
+7. **Johnson, J., Douze, M., & Jégou, H. (2021).** *Billion-Scale Similarity Search with GPUs (FAISS).* IEEE Transactions on Big Data, 7(3), 535–547.
+
+---
+
+## License
+
+Released under the **MIT License**.
