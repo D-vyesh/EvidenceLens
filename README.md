@@ -6,7 +6,7 @@
 [![Benchmark: BEIR SciFact](https://img.shields.io/badge/Benchmark-BEIR%20SciFact-0F766E)](https://github.com/allenai/scifact)
 [![Research Basis: DOI 10.1145/3582426](https://img.shields.io/badge/DOI-10.1145%2F3582426-1E3A8A)](https://doi.org/10.1145/3582426)
 [![Tests: 19 Passed](https://img.shields.io/badge/Tests-19%20Passed%20%288%20Suites%29-16A34A)](tests)
-[![License: MIT](https://img.shields.io/badge/License-MIT-475569)](#license)
+[![License: MIT](https://img.shields.io/badge/License-MIT-475569)](LICENSE)
 
 EvidenceLens is a modular, reproducible scientific Information Retrieval (IR) engine that retrieves relevant biomedical abstracts for natural-language scientific claims and isolates candidate rationale sentences with safe term highlighting. Grounded in the unified lexical–semantic matching framework of **Lin & Lin (ACM TOIS 2023, [`10.1145/3582426`](https://doi.org/10.1145/3582426))**, it pairs a production **BM25 + Contrastive Bi-Encoder + Weighted RRF** pipeline with native single-model **Dense Hybrid Representations (`castorini/dhr`)** and a two-stage batched sentence extractor.
 
@@ -369,4 +369,4 @@ Latest verification run: **19 passed across 8 test modules** (`test_dense_and_fa
 
 ## License
 
-Released under the **MIT License**.
+Released under the **[MIT License](LICENSE)**.

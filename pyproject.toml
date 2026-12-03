@@ -7,6 +7,7 @@ name = "evidencelens"
 version = "0.1.0"
 description = "Hybrid Evidence Retrieval for Scientific Claims (BM25 + Dense + RRF)"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.9"
 dependencies = [
     "beir>=2.2.0",
