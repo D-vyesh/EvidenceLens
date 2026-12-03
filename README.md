@@ -72,7 +72,7 @@ All lessons are provided as fully interactive Jupyter notebooks in the [`noteboo
 | **07** | [`07_hybrid_search_and_rrf.ipynb`](./notebooks/07_hybrid_search_and_rrf.ipynb) | Reciprocal Rank Fusion | Weighted RRF Fusion Engine combining BM25 & Dense lists |
 | **08** | [`08_ir_evaluation_metrics.ipynb`](./notebooks/08_ir_evaluation_metrics.ipynb) | IR Benchmarking | nDCG@K, Recall@K, and MRR@K Calculator from Scratch |
 | **09** | [`09_scifact_dataset_and_beir.ipynb`](./notebooks/09_scifact_dataset_and_beir.ipynb) | SciFact & BEIR Format | Corpus Parser, Sentence Extraction & Qrels Coverage Checker |
-| **10** | [`10_contrastive_learning_principles.ipynb`](./notebooks/10_contrastive_learning_principles.ipynb) | Contrastive Loss (Paper 10.1145/3582426) | InfoNCE Loss with Temperature $\tau$ & Hard Negative Mining |
+| **10** | [`10_dense_hybrid_representations_dhr.ipynb`](./notebooks/10_dense_hybrid_representations_dhr.ipynb) | Dense Hybrid Representations ([`castorini/dhr`](https://github.com/castorini/dhr), `10.1145/3582426`) | Strided Lexical `densify`, Collision-Free GIP & `[CLS]` Fusion |
 | **11** | [`11_evidence_sentence_extraction.ipynb`](./notebooks/11_evidence_sentence_extraction.ipynb) | Rationale Extraction (Slide 3) | Fine-Grained Sentence Scorer & HTML Snippet Highlighter |
 | **12** | [`12_end_to_end_evidencelens_pipeline_and_ui.ipynb`](./notebooks/12_end_to_end_evidencelens_pipeline_and_ui.ipynb) | End-to-End System | Complete `EvidenceLensEngine` Integration & Streamlit UI Formatter |
 

@@ -1,4 +1,4 @@
-"""Tune BM25, compare dense models, and select RRF weights on SciFact validation split."""
+"""Tune BM25, compare Dense and DHR (castorini/dhr) models, and select RRF weights on validation."""
 
 from __future__ import annotations
 
@@ -12,11 +12,13 @@ from evidencelens.evaluation.evaluator import (
     save_json_report,
     timed_bm25_rankings,
     timed_dense_rankings,
+    timed_dhr_rankings,
     to_doc_id_rankings,
 )
 from evidencelens.evaluation.metrics import evaluate_rankings
 from evidencelens.retrieval.bm25 import BM25Retriever
 from evidencelens.retrieval.dense import DenseRetriever, SentenceTransformerEncoder
+from evidencelens.retrieval.dhr import DHREncoder, DHRRetriever
 
 
 def _ranking_key(metrics: dict[str, float]) -> tuple[float, float, float]:
@@ -40,12 +42,14 @@ def main() -> None:
     )
     val_split = load_scifact_split(dataset_dir, split=cfg.dataset.validation_split)
     artifacts_dir = resolve_path(cfg.dense.artifacts_dir)
+    dhr_dir = resolve_path(cfg.dhr.artifacts_dir)
     reports_dir = resolve_path(cfg.evaluation.reports_dir)
     ks = tuple(cfg.evaluation.ks)
 
     print(
         f"Validation split '{val_split.name}': {len(val_split.corpus)} docs, "
-        f"{len(val_split.queries)} queries"
+        f"{len(val_split.queries)} queries",
+        flush=True,
     )
 
     # 1. BM25 parameter grid search
@@ -79,7 +83,8 @@ def main() -> None:
     assert best_bm25 is not None and best_bm25_runs is not None
     print(
         f"[Validation] Best BM25: k1={best_bm25['k1']}, b={best_bm25['b']}, "
-        f"stop={best_bm25['remove_stopwords']} -> nDCG@10={best_bm25['metrics']['ndcg@10']:.4f}"
+        f"stop={best_bm25['remove_stopwords']} -> nDCG@10={best_bm25['metrics']['ndcg@10']:.4f}",
+        flush=True,
     )
 
     # 2. Dense bi-encoder comparison
@@ -110,14 +115,15 @@ def main() -> None:
         dense_trials.append(trial)
         print(
             f"[Validation] Dense [{key}] ({spec.model_name}): "
-            f"nDCG@10={metrics['ndcg@10']:.4f}, Recall@10={metrics['recall@10']:.4f}"
+            f"nDCG@10={metrics['ndcg@10']:.4f}, Recall@10={metrics['recall@10']:.4f}",
+            flush=True,
         )
         if best_dense is None or _ranking_key(metrics) > _ranking_key(best_dense["metrics"]):
             best_dense = trial
             best_dense_runs = runs
 
     assert best_dense is not None and best_dense_runs is not None
-    print(f"[Validation] Winning Dense Encoder: {best_dense['model_key']} ({best_dense['model_name']})")
+    print(f"[Validation] Winning Dense Encoder: {best_dense['model_key']} ({best_dense['model_name']})", flush=True)
 
     # 3. Hybrid RRF tuning
     rrf_trials = []
@@ -153,10 +159,60 @@ def main() -> None:
         f"w_dense={best_rrf['w_dense']}, depth={best_rrf['fusion_depth']} -> "
         f"nDCG@10={best_rrf['metrics']['ndcg@10']:.4f}, "
         f"Recall@10={best_rrf['metrics']['recall@10']:.4f}, "
-        f"MRR@10={best_rrf['metrics']['mrr@10']:.4f}"
+        f"MRR@10={best_rrf['metrics']['mrr@10']:.4f}",
+        flush=True,
     )
 
-    # 4. Lock winning configuration and export validation report
+    # 4. castorini/dhr (DOI 10.1145/3582426) comparison across models and lambda
+    dhr_trials = []
+    best_dhr = None
+    if cfg.dhr.enabled:
+        for key, spec in cfg.dhr.models.items():
+            dhr_encoder = DHREncoder(
+                spec, batch_size=cfg.dhr.batch_size, max_length=spec.max_length
+            )
+            dhr = DHRRetriever.from_corpus(
+                val_split.corpus,
+                dhr_encoder,
+                lamb=cfg.dhr.lamb,
+                gip_rerank_k=cfg.dhr.gip_rerank_k,
+                cache_dir=dhr_dir,
+                show_progress=True,
+            )
+            for lamb in (0.5, 1.0, 1.5):
+                runs, mean_ms, _ = timed_dhr_rankings(
+                    dhr,
+                    val_split.queries,
+                    top_k=200,
+                    lamb=lamb,
+                    measure_per_query_latency=(lamb == 1.0),
+                )
+                metrics = evaluate_rankings(to_doc_id_rankings(runs), val_split.qrels, ks=ks)
+                trial = {
+                    "model_key": key,
+                    "model_name": spec.model_name,
+                    "variant": spec.variant,
+                    "lamb": lamb,
+                    "mean_latency_ms": round(mean_ms, 3),
+                    "metrics": metrics,
+                }
+                dhr_trials.append(trial)
+                print(
+                    f"[Validation] DHR [{key}] ({spec.model_name}, lamb={lamb}): "
+                    f"nDCG@10={metrics['ndcg@10']:.4f}, Recall@10={metrics['recall@10']:.4f}",
+                    flush=True,
+                )
+                if best_dhr is None or _ranking_key(metrics) > _ranking_key(best_dhr["metrics"]):
+                    best_dhr = trial
+
+        if best_dhr is not None:
+            print(
+                f"[Validation] Winning DHR Config: {best_dhr['model_key']} "
+                f"({best_dhr['model_name']}, lamb={best_dhr['lamb']})",
+                flush=True,
+            )
+
+    # 5. Lock winning configuration and export validation report
     locked = deepcopy(cfg)
     locked.bm25.k1 = float(best_bm25["k1"])
     locked.bm25.b = float(best_bm25["b"])
@@ -166,6 +222,9 @@ def main() -> None:
     locked.rrf.w_bm25 = float(best_rrf["w_bm25"])
     locked.rrf.w_dense = float(best_rrf["w_dense"])
     locked.rrf.fusion_depth = int(best_rrf["fusion_depth"])
+    if best_dhr is not None:
+        locked.dhr.active_model_key = str(best_dhr["model_key"])
+        locked.dhr.lamb = float(best_dhr["lamb"])
 
     locked_path = save_config(locked, args.locked_out)
     val_report = {
@@ -178,11 +237,13 @@ def main() -> None:
         "best_dense": best_dense,
         "rrf_trials": rrf_trials,
         "best_rrf": best_rrf,
+        "dhr_trials": dhr_trials,
+        "best_dhr": best_dhr,
         "locked_config_path": str(locked_path),
     }
     report_path = save_json_report(val_report, reports_dir / "validation_results.json")
-    print(f"Saved validation results -> {report_path}")
-    print(f"Saved locked config      -> {locked_path}")
+    print(f"Saved validation results -> {report_path}", flush=True)
+    print(f"Saved locked config      -> {locked_path}", flush=True)
 
 
 if __name__ == "__main__":

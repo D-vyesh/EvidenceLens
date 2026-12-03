@@ -15,6 +15,7 @@ from evidencelens.evaluation.metrics import evaluate_per_query, evaluate_ranking
 from evidencelens.retrieval.base import ScoredDoc
 from evidencelens.retrieval.bm25 import BM25Retriever
 from evidencelens.retrieval.dense import DenseRetriever
+from evidencelens.retrieval.dhr import DHRRetriever, DHRScoredDoc
 from evidencelens.retrieval.rrf import reciprocal_rank_fusion
 
 
@@ -67,6 +68,28 @@ def timed_dense_rankings(
     mean_ms = float(np.mean(latencies_ms))
     p95_ms = float(np.percentile(latencies_ms, 95))
     return batch_results, mean_ms, p95_ms
+
+
+def timed_dhr_rankings(
+    retriever: DHRRetriever,
+    queries: Mapping[str, str],
+    top_k: int = 100,
+    *,
+    lamb: float | None = None,
+    measure_per_query_latency: bool = True,
+) -> tuple[dict[str, list[DHRScoredDoc]], float, float]:
+    """Execute DHR retrieval (batched evaluation + representative single-query latency)."""
+    batch_results = retriever.retrieve_batch(queries, top_k=top_k, lamb=lamb)
+    if not measure_per_query_latency or not queries:
+        return batch_results, 0.0, 0.0
+
+    sample_items = list(queries.items())[:50]
+    latencies_ms: list[float] = []
+    for _, text in sample_items:
+        t0 = time.perf_counter()
+        retriever.retrieve(text, top_k=top_k, lamb=lamb)
+        latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+    return batch_results, float(np.mean(latencies_ms)), float(np.percentile(latencies_ms, 95))
 
 
 def run_rrf_fusion(
@@ -178,6 +201,16 @@ def format_evaluation_markdown(report: dict[str, object]) -> str:
         f"`remove_stopwords={report['locked_config']['bm25']['remove_stopwords']}`",
         f"- **Locked Dense Model:** `{report['locked_config']['dense']['model_name']}` "
         f"(`{report['locked_config']['dense']['index_type']}`)",
+        *(
+            [
+                f"- **Locked DHR Model (`10.1145/3582426`):** `{report['locked_config']['dhr']['model_name']}` "
+                f"(`variant={report['locked_config']['dhr']['variant']}`, "
+                f"`lamb={report['locked_config']['dhr']['lamb']}`, "
+                f"`gip_rerank_k={report['locked_config']['dhr']['gip_rerank_k']}`)"
+            ]
+            if report["locked_config"].get("dhr")
+            else []
+        ),
         f"- **Locked RRF Config:** `k={report['locked_config']['rrf']['k']}`, "
         f"`w_bm25={report['locked_config']['rrf']['w_bm25']}`, "
         f"`w_dense={report['locked_config']['rrf']['w_dense']}`, "
@@ -201,8 +234,10 @@ def format_evaluation_markdown(report: dict[str, object]) -> str:
             "",
             "## Paired Per-Query Analysis (nDCG@10)",
             "",
-            f"- **Hybrid vs BM25:** {report['paired']['hybrid_vs_bm25']}",
-            f"- **Hybrid vs Dense:** {report['paired']['hybrid_vs_dense']}",
+            *[
+                f"- **{label}:** {counts}"
+                for label, counts in report["paired"].items()
+            ],
             "",
             "## Illustrative Claims Where Hybrid RRF Improves Over Single Rankers",
             "",

@@ -55,6 +55,8 @@ class SearchHit:
     dense_rank: int | None = None
     dense_score: float | None = None
     rrf_score: float | None = None
+    dhr_lexical_score: float | None = None
+    dhr_semantic_score: float | None = None
     evidence_sentences: list[EvidenceSentence] = field(default_factory=list)
     all_sentences: list[str] = field(default_factory=list)
 

@@ -20,9 +20,10 @@ from evidencelens.retrieval.dense import (
     SentenceTransformerEncoder,
     TextEncoder,
 )
+from evidencelens.retrieval.dhr import DHREncoder, DHRRetriever, DHRScoredDoc
 from evidencelens.retrieval.rrf import reciprocal_rank_fusion
 
-RetrievalMode = Literal["hybrid", "bm25", "dense"]
+RetrievalMode = Literal["hybrid", "dhr", "bm25", "dense"]
 
 
 class EvidenceLensEngine:
@@ -35,10 +36,12 @@ class EvidenceLensEngine:
         dense_retriever: DenseRetriever | None,
         evidence_extractor: EvidenceExtractor,
         config: AppConfig | None = None,
+        dhr_retriever: DHRRetriever | None = None,
     ) -> None:
         self.corpus = dict(corpus)
         self.bm25 = bm25_retriever
         self.dense = dense_retriever
+        self.dhr = dhr_retriever
         self.extractor = evidence_extractor
         self.config = config or AppConfig()
 
@@ -51,6 +54,9 @@ class EvidenceLensEngine:
         encoder: TextEncoder | None = None,
         cache_dir: str | Path | None = None,
         build_dense: bool = True,
+        dhr_encoder: DHREncoder | None = None,
+        dhr_cache_dir: str | Path | None = None,
+        build_dhr: bool = False,
         show_progress: bool = False,
     ) -> EvidenceLensEngine:
         """Assemble an engine directly from an in-memory corpus dictionary."""
@@ -80,6 +86,20 @@ class EvidenceLensEngine:
                 show_progress=show_progress,
             )
 
+        dhr_retriever: DHRRetriever | None = None
+        if build_dhr or dhr_encoder is not None:
+            active_dhr_encoder = dhr_encoder or DHREncoder(
+                cfg.dhr.active_model, batch_size=cfg.dhr.batch_size
+            )
+            dhr_retriever = DHRRetriever.from_corpus(
+                corpus,
+                active_dhr_encoder,
+                lamb=cfg.dhr.lamb,
+                gip_rerank_k=cfg.dhr.gip_rerank_k,
+                cache_dir=dhr_cache_dir,
+                show_progress=show_progress,
+            )
+
         extractor = EvidenceExtractor(encoder=active_encoder, alpha=cfg.evidence.alpha)
         return cls(
             corpus=corpus,
@@ -87,12 +107,15 @@ class EvidenceLensEngine:
             dense_retriever=dense_retriever,
             evidence_extractor=extractor,
             config=cfg,
+            dhr_retriever=dhr_retriever,
         )
 
     def warmup(self) -> None:
         """Pre-load lazy encoder weights so the first interactive query runs at warm latency."""
         if self.dense is not None:
             self.dense.encoder.encode(["warmup"], is_query=True)
+        if self.dhr is not None:
+            self.dhr.encoder._ensure_loaded()
 
     @classmethod
     def from_config(
@@ -100,6 +123,7 @@ class EvidenceLensEngine:
         config_path: str | Path | None = None,
         *,
         encoder: TextEncoder | None = None,
+        dhr_encoder: DHREncoder | None = None,
         show_progress: bool = False,
     ) -> EvidenceLensEngine:
         """Load SciFact corpus and cached/built indexes from configuration."""
@@ -108,12 +132,16 @@ class EvidenceLensEngine:
         dataset_dir = ensure_scifact_downloaded(data_dir=data_dir, url=cfg.dataset.url)
         corpus = load_scifact_corpus(dataset_dir)
         artifacts_dir = resolve_path(cfg.dense.artifacts_dir)
+        dhr_artifacts_dir = resolve_path(cfg.dhr.artifacts_dir)
         return cls.from_corpus(
             corpus,
             config=cfg,
             encoder=encoder,
             cache_dir=artifacts_dir,
             build_dense=True,
+            dhr_encoder=dhr_encoder,
+            dhr_cache_dir=dhr_artifacts_dir,
+            build_dhr=cfg.dhr.enabled,
             show_progress=show_progress,
         )
 
@@ -127,12 +155,13 @@ class EvidenceLensEngine:
         w_bm25: float | None = None,
         w_dense: float | None = None,
         fusion_depth: int | None = None,
+        dhr_lamb: float | None = None,
         evidence_alpha: float | None = None,
         top_sentences: int | None = None,
         extract_evidence: bool = True,
     ) -> SearchResponse:
         """Run Stage 1 retrieval and Stage 2 sentence-level evidence extraction."""
-        if mode not in {"hybrid", "bm25", "dense"}:
+        if mode not in {"hybrid", "dhr", "bm25", "dense"}:
             raise ValueError(f"Invalid retrieval mode: {mode}")
         if not claim.strip() or top_k <= 0:
             return SearchResponse(
@@ -140,6 +169,8 @@ class EvidenceLensEngine:
             )
         if mode in {"hybrid", "dense"} and self.dense is None:
             raise RuntimeError(f"Mode '{mode}' requires a dense retriever, but none is loaded.")
+        if mode == "dhr" and self.dhr is None:
+            raise RuntimeError("Mode 'dhr' requires a DHR retriever, but none is loaded.")
 
         t_start = time.perf_counter()
         eff_rrf_k = self.config.rrf.k if rrf_k is None else rrf_k
@@ -147,15 +178,25 @@ class EvidenceLensEngine:
         eff_w_dense = self.config.rrf.w_dense if w_dense is None else w_dense
         eff_depth = max(top_k, self.config.rrf.fusion_depth if fusion_depth is None else fusion_depth)
 
-        candidates = self._stage1_retrieve(
-            claim=claim,
-            mode=mode,
-            top_k=top_k,
-            depth=eff_depth,
-            rrf_k=eff_rrf_k,
-            w_bm25=eff_w_bm25,
-            w_dense=eff_w_dense,
-        )
+        dhr_hits_map: dict[str, DHRScoredDoc] = {}
+        if mode == "dhr":
+            assert self.dhr is not None
+            dhr_hits = self.dhr.retrieve(claim, top_k=top_k, lamb=dhr_lamb)
+            dhr_hits_map = {h.doc_id: h for h in dhr_hits}
+            candidates = [
+                HybridCandidate(doc_id=h.doc_id, rrf_score=h.score, rank=h.rank)
+                for h in dhr_hits
+            ]
+        else:
+            candidates = self._stage1_retrieve(
+                claim=claim,
+                mode=mode,
+                top_k=top_k,
+                depth=eff_depth,
+                rrf_k=eff_rrf_k,
+                w_bm25=eff_w_bm25,
+                w_dense=eff_w_dense,
+            )
         t_retrieval = time.perf_counter()
 
         docs = [self.corpus[c.doc_id] for c in candidates if c.doc_id in self.corpus]
@@ -176,11 +217,14 @@ class EvidenceLensEngine:
             doc = self.corpus.get(cand.doc_id)
             if doc is None:
                 continue
-            primary_score = (
-                cand.rrf_score
-                if mode == "hybrid"
-                else (cand.bm25_score if mode == "bm25" else cand.dense_score)
-            )
+            dhr_info = dhr_hits_map.get(doc.doc_id)
+            if mode in {"hybrid", "dhr"}:
+                primary_score = cand.rrf_score
+            elif mode == "bm25":
+                primary_score = cand.bm25_score
+            else:
+                primary_score = cand.dense_score
+
             hits.append(
                 SearchHit(
                     rank=cand.rank,
@@ -194,6 +238,8 @@ class EvidenceLensEngine:
                     dense_rank=cand.dense_rank,
                     dense_score=cand.dense_score,
                     rrf_score=cand.rrf_score if mode == "hybrid" else None,
+                    dhr_lexical_score=dhr_info.lexical_score if dhr_info else None,
+                    dhr_semantic_score=dhr_info.semantic_score if dhr_info else None,
                     evidence_sentences=evidence_map.get(doc.doc_id, []),
                     all_sentences=list(doc.sentences),
                 )

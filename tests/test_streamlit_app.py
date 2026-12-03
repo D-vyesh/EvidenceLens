@@ -7,10 +7,25 @@ import numpy as np
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-from evidencelens.config import AppConfig
+from evidencelens.config import AppConfig, DHRModelSpec
 from evidencelens.data.scifact_loader import build_documents_from_dict
 from evidencelens.pipeline import EvidenceLensEngine
 from evidencelens.retrieval.dense import l2_normalize
+
+
+class _UiMockDHREncoder:
+    spec = DHRModelSpec(model_name="mock/dhr-delade", variant="delade", lex_dim=4, sem_dim=2)
+    model_name = "mock/dhr-delade"
+    variant = "delade"
+
+    def _ensure_loaded(self) -> None:
+        return None
+
+    def encode_dhr(self, texts, *, is_query: bool = False, show_progress: bool = False):
+        lv = np.ones((len(texts), 4), dtype=np.float32)
+        li = np.zeros((len(texts), 4), dtype=np.int16)
+        sv = np.ones((len(texts), 2), dtype=np.float32)
+        return lv, li, sv
 
 
 class _UiMockEncoder:
@@ -54,7 +69,12 @@ def _mock_engine() -> EvidenceLensEngine:
     )
     cfg = AppConfig()
     cfg.rrf.fusion_depth = 10
-    return EvidenceLensEngine.from_corpus(corpus, config=cfg, encoder=_UiMockEncoder())
+    return EvidenceLensEngine.from_corpus(
+        corpus,
+        config=cfg,
+        encoder=_UiMockEncoder(),
+        dhr_encoder=_UiMockDHREncoder(),
+    )
 
 
 def test_streamlit_app_renders_search_and_benchmark_tabs(monkeypatch) -> None:
@@ -78,6 +98,14 @@ def test_streamlit_app_renders_search_and_benchmark_tabs(monkeypatch) -> None:
     markdown_text = "\n".join(m.value for m in at.markdown)
     assert "Vitamin D and cardiovascular outcomes" in markdown_text
     assert "Candidate Evidence Sentence" in markdown_text
+
+    # Switch sidebar mode to DHR (castorini/dhr) and verify DHR lexical/semantic pills render.
+    at.sidebar.radio[0].set_value("DHR (castorini/dhr · 10.1145/3582426)").run()
+    assert not at.exception
+    assert not at.error
+    dhr_markdown = "\n".join(m.value for m in at.markdown)
+    assert "DHR Lexical:" in dhr_markdown
+    assert "DHR Semantic [CLS]:" in dhr_markdown
 
     # Switch sidebar mode to BM25 and re-run cleanly.
     at.sidebar.radio[0].set_value("BM25 (Sparse Lexical)").run()

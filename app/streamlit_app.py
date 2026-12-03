@@ -28,6 +28,7 @@ PRESET_CLAIMS = [
 
 MODE_MAP: dict[str, RetrievalMode] = {
     "Hybrid (BM25 + Dense RRF)": "hybrid",
+    "DHR (castorini/dhr · 10.1145/3582426)": "dhr",
     "BM25 (Sparse Lexical)": "bm25",
     "Dense (Semantic + FAISS)": "dense",
 }
@@ -102,12 +103,23 @@ def _render_search_hit(hit) -> None:
     doc_id_safe = html.escape(hit.doc_id, quote=False)
 
     pills = [f'<span class="ev-pill"><strong>Doc ID:</strong> {doc_id_safe}</span>']
-    if hit.rrf_score is not None:
-        pills.append(f'<span class="ev-pill"><strong>RRF:</strong> {hit.rrf_score:.5f}</span>')
-    bm25_text = f"#{hit.bm25_rank} ({hit.bm25_score:.2f})" if hit.bm25_rank else "—"
-    dense_text = f"#{hit.dense_rank} ({hit.dense_score:.3f})" if hit.dense_rank else "—"
-    pills.append(f'<span class="ev-pill"><strong>BM25 Rank:</strong> {bm25_text}</span>')
-    pills.append(f'<span class="ev-pill"><strong>Dense Rank:</strong> {dense_text}</span>')
+    if hit.mode == "dhr":
+        pills.append(f'<span class="ev-pill"><strong>DHR Score:</strong> {hit.score:.4f}</span>')
+        if hit.dhr_lexical_score is not None:
+            pills.append(
+                f'<span class="ev-pill"><strong>DHR Lexical:</strong> {hit.dhr_lexical_score:.4f}</span>'
+            )
+        if hit.dhr_semantic_score is not None:
+            pills.append(
+                f'<span class="ev-pill"><strong>DHR Semantic [CLS]:</strong> {hit.dhr_semantic_score:.4f}</span>'
+            )
+    else:
+        if hit.rrf_score is not None:
+            pills.append(f'<span class="ev-pill"><strong>RRF:</strong> {hit.rrf_score:.5f}</span>')
+        bm25_text = f"#{hit.bm25_rank} ({hit.bm25_score:.2f})" if hit.bm25_rank else "—"
+        dense_text = f"#{hit.dense_rank} ({hit.dense_score:.3f})" if hit.dense_rank else "—"
+        pills.append(f'<span class="ev-pill"><strong>BM25 Rank:</strong> {bm25_text}</span>')
+        pills.append(f'<span class="ev-pill"><strong>Dense Rank:</strong> {dense_text}</span>')
 
     evidence_block = ""
     best_idx = None
@@ -171,10 +183,17 @@ def _render_search_tab(engine: EvidenceLensEngine, cfg: AppConfig, test_report: 
         mode = MODE_MAP[mode_label]
         top_k = st.slider("Top-K Abstracts", min_value=1, max_value=20, value=5)
 
-        with st.expander("Advanced Hybrid & Evidence Weights"):
+        with st.expander("Advanced Hybrid, DHR & Evidence Weights"):
             rrf_k = st.slider("RRF Constant (k)", min_value=1, max_value=100, value=int(cfg.rrf.k))
             w_bm25 = st.slider("BM25 Weight", min_value=0.0, max_value=2.0, value=float(cfg.rrf.w_bm25), step=0.1)
             w_dense = st.slider("Dense Weight", min_value=0.0, max_value=2.0, value=float(cfg.rrf.w_dense), step=0.1)
+            dhr_lamb = st.slider(
+                "DHR Semantic Weight (λ)",
+                min_value=0.0,
+                max_value=2.0,
+                value=float(cfg.dhr.lamb),
+                step=0.1,
+            )
             ev_alpha = st.slider(
                 "Evidence Semantic α",
                 min_value=0.0,
@@ -198,6 +217,10 @@ def _render_search_tab(engine: EvidenceLensEngine, cfg: AppConfig, test_report: 
         st.warning("Enter a scientific claim above to retrieve candidate evidence.")
         return
 
+    if mode == "dhr" and engine.dhr is None:
+        st.warning("DHR retriever is disabled in the active configuration.")
+        return
+
     response = engine.search(
         active_claim,
         mode=mode,
@@ -205,15 +228,21 @@ def _render_search_tab(engine: EvidenceLensEngine, cfg: AppConfig, test_report: 
         rrf_k=rrf_k,
         w_bm25=w_bm25,
         w_dense=w_dense,
+        dhr_lamb=dhr_lamb,
         evidence_alpha=ev_alpha,
         extract_evidence=True,
     )
 
+    active_model_label = (
+        cfg.dhr.active_model.model_name.split("/")[-1]
+        if mode == "dhr"
+        else cfg.dense.active_model.model_name.split("/")[-1]
+    )
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Results", f"{len(response.hits)} / {len(engine.corpus):,}")
     m2.metric("Stage 1 Retrieval", f"{response.retrieval_ms:.1f} ms")
     m3.metric("Stage 2 Evidence", f"{response.evidence_ms:.1f} ms")
-    m4.metric("Dense Model", cfg.dense.active_model.model_name.split("/")[-1])
+    m4.metric("DHR Model" if mode == "dhr" else "Dense Model", active_model_label)
 
     if not response.hits:
         st.warning("No matching abstracts found for this query.")
@@ -305,6 +334,22 @@ def _render_benchmark_tab(
         ]
         if val_rows:
             st.dataframe(pd.DataFrame(val_rows), width="stretch", hide_index=True)
+
+        dhr_rows = [
+            {
+                "Model Key": d["model_key"],
+                "Model Name": d["model_name"],
+                "Variant": d["variant"],
+                "λ": d["lamb"],
+                "nDCG@10": d["metrics"]["ndcg@10"],
+                "Recall@10": d["metrics"]["recall@10"],
+                "MRR@10": d["metrics"]["mrr@10"],
+            }
+            for d in val_report.get("dhr_trials", [])
+        ]
+        if dhr_rows:
+            st.caption("castorini/dhr (10.1145/3582426) Validation Sweep")
+            st.dataframe(pd.DataFrame(dhr_rows), width="stretch", hide_index=True)
 
 
 def main() -> None:

@@ -35,6 +35,27 @@ dense:
       doc_prefix: ""
       dim: 384
 
+dhr:
+  enabled: true
+  active_model_key: "dhr-delade"
+  artifacts_dir: "artifacts/dhr"
+  batch_size: 16
+  lamb: 1.0
+  gip_rerank_k: 1000
+  models:
+    dhr-delade:
+      model_name: "jacklin/DeLADE-CLS-P"
+      variant: "delade"
+      lex_dim: 768
+      sem_dim: 128
+      max_length: 512
+    dhr-agg:
+      model_name: "jacklin/DistilBERT-AGG"
+      variant: "agg"
+      lex_dim: 640
+      sem_dim: 128
+      max_length: 512
+
 rrf:
   k: 60
   w_bm25: 1.0

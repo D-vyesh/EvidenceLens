@@ -10,12 +10,22 @@ from evidencelens.retrieval.base import (
 )
 from evidencelens.retrieval.bm25 import BM25Retriever
 from evidencelens.retrieval.dense import DenseRetriever, SentenceTransformerEncoder, TextEncoder
+from evidencelens.retrieval.dhr import (
+    DHREncoder,
+    DHRRetriever,
+    DHRScoredDoc,
+    aggregate_lexical,
+    densify_lexical,
+)
 from evidencelens.retrieval.preprocessing import STOPWORDS, tokenize
 from evidencelens.retrieval.rrf import reciprocal_rank_fusion
 
 __all__ = [
     "BM25Retriever",
     "BaseRetriever",
+    "DHREncoder",
+    "DHRRetriever",
+    "DHRScoredDoc",
     "DenseRetriever",
     "EvidenceSentence",
     "HybridCandidate",
@@ -25,6 +35,8 @@ __all__ = [
     "SearchResponse",
     "SentenceTransformerEncoder",
     "TextEncoder",
+    "aggregate_lexical",
+    "densify_lexical",
     "reciprocal_rank_fusion",
     "tokenize",
 ]
