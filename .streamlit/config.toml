@@ -1,0 +1,3 @@
+[server]
+# Prevent Streamlit's LocalSourcesWatcher from inspecting lazy transformers/torchvision modules
+fileWatcherType = "none"

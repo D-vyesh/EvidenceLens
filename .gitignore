@@ -1,5 +1,10 @@
 # Custom ignores
 lessons/
+Notebooks/
+generate*
+*Roadmap*
+/data/
+/artifacts/
 
 # Python
 __pycache__/

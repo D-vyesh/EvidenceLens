@@ -1,0 +1,48 @@
+project:
+  name: EvidenceLens
+  version: 0.1.0
+  seed: 42
+dataset:
+  name: scifact
+  url: https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scifact.zip
+  data_dir: data
+  validation_split: train
+  test_split: test
+bm25:
+  k1: 0.9
+  b: 0.75
+  remove_stopwords: true
+  keep_negations: true
+dense:
+  active_model_key: bge-small
+  artifacts_dir: artifacts
+  batch_size: 32
+  index_type: flat
+  ivf_nlist: 64
+  ivf_nprobe: 8
+  models:
+    minilm-l6:
+      model_name: sentence-transformers/all-MiniLM-L6-v2
+      query_prefix: ''
+      doc_prefix: ''
+      dim: 384
+    bge-small:
+      model_name: BAAI/bge-small-en-v1.5
+      query_prefix: 'Represent this sentence for searching relevant passages: '
+      doc_prefix: ''
+      dim: 384
+rrf:
+  k: 20
+  w_bm25: 0.3
+  w_dense: 0.7
+  fusion_depth: 100
+evidence:
+  alpha: 0.7
+  top_sentences: 1
+evaluation:
+  ks:
+  - 5
+  - 10
+  - 20
+  primary_k: 10
+  reports_dir: reports

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=65.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "evidencelens"
+version = "0.1.0"
+description = "Hybrid Evidence Retrieval for Scientific Claims (BM25 + Dense + RRF)"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "beir>=2.2.0",
+    "faiss-cpu>=1.8.0",
+    "nltk>=3.8",
+    "numpy>=1.26.0",
+    "pandas>=2.1.0",
+    "pytrec_eval-terrier>=0.5.10",
+    "PyYAML>=6.0",
+    "rank-bm25>=0.2.2",
+    "sentence-transformers>=3.0.0",
+    "streamlit>=1.35.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
