@@ -191,28 +191,30 @@ flowchart LR
 
 ## Benchmark Results (BEIR SciFact)
 
-All production hyperparameters were selected strictly on the BEIR SciFact **`train`** split (`809` claims, `5,183` abstracts) via 38 validation sweeps (12 BM25 configurations, 2 bi-encoder models, 24 RRF configurations), frozen into [`configs/locked.yaml`](configs/locked.yaml), and evaluated in one pass on the zero-overlap **`test`** split (`300` claims).
+All production hyperparameters were selected strictly on the BEIR SciFact **`train`** split (`809` claims, `5,183` abstracts) via 44 validation sweeps (12 BM25 configurations, 2 dense bi-encoder models, 24 RRF configurations, and 6 `castorini/dhr` trials across `DeLADE-CLS-P` / `DistilBERT-AGG` and $\lambda \in \{0.5, 1.0, 1.5\}$), frozen into [`configs/locked.yaml`](configs/locked.yaml), and evaluated in one pass on the zero-overlap **`test`** split (`300` claims).
 
 ### Held-Out Test Split Performance (`test`, N = 300)
 
 | Method | nDCG@5 | nDCG@10 | nDCG@20 | Recall@10 | Recall@20 | MRR@10 | Mean / P95 Latency (ms/q) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| BM25 (Okapi: `k1=0.9`, `b=0.75`, `sw=true`) | 0.6463 | 0.6663 | 0.6769 | 0.7841 | 0.8226 | 0.6357 | 34.05 / 61.21 |
-| Dense (`BAAI/bge-small-en-v1.5`, `IndexFlatIP`) | 0.6823 | 0.7057 | 0.7181 | 0.8296 | 0.8763 | 0.6725 | 56.10 / 68.87 |
-| **Hybrid RRF (BM25 + Dense: `k=20`, `w=0.3/0.7`)** | **0.6914** | **0.7211** | **0.7314** | **0.8612** | **0.9009** | **0.6837** | **90.85 / 130.79** |
-| **Gain vs. BM25 / vs. Dense** | +0.0451 / +0.0091 | **+8.2%** / **+2.2%** | +0.0545 / +0.0133 | **+9.8%** / **+3.8%** | +0.0783 / +0.0246 | +0.0480 / +0.0112 | +0.57 ms RRF overhead |
+| BM25 (Okapi: `k1=0.9`, `b=0.75`, `sw=true`) | 0.6463 | 0.6663 | 0.6769 | 0.7841 | 0.8226 | 0.6357 | 25.59 / 43.32 |
+| Dense (`BAAI/bge-small-en-v1.5`, `IndexFlatIP`) | 0.6823 | 0.7057 | 0.7181 | 0.8296 | 0.8763 | 0.6725 | 39.89 / 48.49 |
+| DHR (`jacklin/DeLADE-CLS-P`, `10.1145/3582426`) | 0.6815 | 0.7036 | 0.7141 | 0.8238 | 0.8630 | 0.6748 | 71.40 / 93.71 |
+| **Hybrid RRF (BM25 + Dense: `k=20`, `w=0.3/0.7`)** | **0.6914** | **0.7211** | **0.7314** | **0.8612** | **0.9009** | **0.6837** | **65.92 / 92.25** |
+| **Hybrid Gain vs. BM25 / vs. Dense / vs. DHR** | +0.0451 / +0.0091 / +0.0099 | **+8.2%** / **+2.2%** / **+2.5%** | +0.0545 / +0.0133 / +0.0173 | **+9.8%** / **+3.8%** / **+4.5%** | +0.0783 / +0.0246 / +0.0379 | +0.0480 / +0.0112 / +0.0089 | Single-pass RRF fusion |
 
-### Validation Encoder Selection (`train`, N = 809) & Paired Query Analysis (`test`, N = 300)
+### Validation Model Selection (`train`, N = 809) & Paired Query Analysis (`test`, N = 300)
 
 - **Bi-Encoder Selection on Validation:** `BAAI/bge-small-en-v1.5` (`0.7477` nDCG@10, `0.8732` Recall@10, `0.7148` MRR@10) outperformed `sentence-transformers/all-MiniLM-L6-v2` (`0.6602` nDCG@10, `0.7856` Recall@10, `0.6262` MRR@10) by **+0.0875 nDCG@10 (+13.25% relative)** at the same 384-d index footprint, and Weighted RRF reached **0.7588 nDCG@10 / 0.9144 Recall@20** on validation.
+- **DHR Selection on Validation (`castorini/dhr`):** `jacklin/DeLADE-CLS-P` (`variant=delade`, $\lambda=1.0$: `0.7144` nDCG@10, `0.8225` Recall@10, `0.6862` MRR@10) outperformed `jacklin/DistilBERT-AGG` (`variant=agg`, $\lambda=1.0$: `0.6604` nDCG@10, `0.7608` Recall@10, `0.6347` MRR@10) by **+0.0540 nDCG@10 (+8.18% relative)**, confirming that collision-free GIP reranking over densified lexical slots beats single-vector signed folding on zero-shot biomedical retrieval.
 - **Paired Per-Query nDCG@10 Outcomes (`test`):**
   - **Hybrid RRF vs. BM25:** `84` wins · `174` ties · `42` losses (**2.0:1** win–loss ratio)
   - **Hybrid RRF vs. Dense:** `45` wins · `224` ties · `31` losses (**1.45:1** win–loss ratio)
+  - **DHR (`DeLADE-CLS-P`) vs. BM25:** `71` wins · `185` ties · `44` losses (**1.61:1** win–loss ratio)
+  - **Hybrid RRF vs. DHR:** `58` wins · `199` ties · `43` losses (**1.35:1** win–loss ratio)
 - **Qualitative Rescue Examples from [`reports/test_evaluation.json`](reports/test_evaluation.json):**
   - **Consensus Promotion to Rank #1:** Claim `1245` (*"The one-child policy has been successful in lowering population growth."*) promoted from BM25 `0.3869` and Dense `0.6309` to **Hybrid `1.0000`**; Claim `75` (*"Active H. pylori urease ... UreA and UreB"*) promoted from `0.6309` / `0.6309` to **Hybrid `1.0000`**.
   - **Deep-Pool Rescue into Top-10:** Claims `821` (*"N-terminal cleavage reduces..."*), `820` (*"N-terminal cleavage increases..."*), and `1316` (*"Transferred UCB T cells..."*) scored `0.0000` nDCG@10 in both individual retrievers, yet consensus within `fusion_depth=100` lifted them to **Hybrid `0.3333`**, **`0.3155`**, and **`0.3010`** respectively.
-
-> **Benchmark Status for `castorini/dhr`:** Native DHR inference (`DeLADE+[CLS]` and `Aggretriever`), disk caching, and evaluation hooks in [`run_validation.py`](scripts/run_validation.py) and [`run_evaluation.py`](scripts/run_evaluation.py) are implemented and unit-tested, while the committed [`reports/test_evaluation.json`](reports/test_evaluation.json) currently captures the locked BM25, BGE-Small, and Hybrid RRF evaluation run. Re-running `build_indexes.py`, `run_validation.py`, and `run_evaluation.py` with `dhr.enabled: true` populates full DHR SciFact comparison metrics.
 
 ---
 
@@ -340,7 +342,7 @@ for hit in dhr_response.hits:
 ## Configuration & Verification
 
 ### Key Configuration Files
-- [`configs/locked.yaml`](configs/locked.yaml): Production-locked hyperparameters (`bm25`: `k1=0.9`, `b=0.75`, `remove_stopwords=true`, `keep_negations=true`; `dense`: `BAAI/bge-small-en-v1.5`, `index_type=flat`, `dim=384`; `rrf`: `k=20`, `w_bm25=0.3`, `w_dense=0.7`, `fusion_depth=100`; `evidence`: `alpha=0.7`, `top_sentences=1`).
+- [`configs/locked.yaml`](configs/locked.yaml): Production-locked hyperparameters (`bm25`: `k1=0.9`, `b=0.75`, `remove_stopwords=true`, `keep_negations=true`; `dense`: `BAAI/bge-small-en-v1.5`, `index_type=flat`, `dim=384`; `dhr`: `jacklin/DeLADE-CLS-P`, `variant=delade`, `lamb=1.0`, `gip_rerank_k=1000`; `rrf`: `k=20`, `w_bm25=0.3`, `w_dense=0.7`, `fusion_depth=100`; `evidence`: `alpha=0.7`, `top_sentences=1`).
 - [`configs/default.yaml`](configs/default.yaml): Full default configuration including `dhr` model specifications (`jacklin/DeLADE-CLS-P` with `variant: "delade"`, `lex_dim: 768`, `sem_dim: 128`, `gip_rerank_k: 1000`; `jacklin/DistilBERT-AGG` with `variant: "agg"`, `lex_dim: 640`, `sem_dim: 128`).
 
 ### Automated Test Suite

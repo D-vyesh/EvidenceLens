@@ -13,6 +13,13 @@
       "model_name": "BAAI/bge-small-en-v1.5",
       "index_type": "flat"
     },
+    "dhr": {
+      "model_key": "dhr-delade",
+      "model_name": "jacklin/DeLADE-CLS-P",
+      "variant": "delade",
+      "lamb": 1.0,
+      "gip_rerank_k": 1000
+    },
     "rrf": {
       "k": 20,
       "w_bm25": 0.3,
@@ -34,8 +41,8 @@
         "recall@20": 0.822556,
         "mrr@20": 0.638199
       },
-      "mean_latency_ms": 34.053,
-      "p95_latency_ms": 61.209,
+      "mean_latency_ms": 25.585,
+      "p95_latency_ms": 43.322,
       "num_queries": 300
     },
     {
@@ -51,8 +58,25 @@
         "recall@20": 0.876333,
         "mrr@20": 0.675702
       },
-      "mean_latency_ms": 56.096,
-      "p95_latency_ms": 68.873,
+      "mean_latency_ms": 39.893,
+      "p95_latency_ms": 48.486,
+      "num_queries": 300
+    },
+    {
+      "name": "DHR (jacklin/DeLADE-CLS-P \u00b7 10.1145/3582426)",
+      "metrics": {
+        "ndcg@5": 0.681472,
+        "recall@5": 0.760778,
+        "mrr@5": 0.666389,
+        "ndcg@10": 0.703564,
+        "recall@10": 0.823833,
+        "mrr@10": 0.674761,
+        "ndcg@20": 0.714069,
+        "recall@20": 0.863,
+        "mrr@20": 0.676792
+      },
+      "mean_latency_ms": 71.403,
+      "p95_latency_ms": 93.707,
       "num_queries": 300
     },
     {
@@ -68,8 +92,8 @@
         "recall@20": 0.900889,
         "mrr@20": 0.686136
       },
-      "mean_latency_ms": 90.853,
-      "p95_latency_ms": 130.786,
+      "mean_latency_ms": 65.918,
+      "p95_latency_ms": 92.247,
       "num_queries": 300
     }
   ],
@@ -83,6 +107,16 @@
       "wins": 45,
       "ties": 224,
       "losses": 31
+    },
+    "dhr_vs_bm25": {
+      "wins": 71,
+      "ties": 185,
+      "losses": 44
+    },
+    "hybrid_vs_dhr": {
+      "wins": 58,
+      "ties": 199,
+      "losses": 43
     }
   },
   "qualitative_examples": [
