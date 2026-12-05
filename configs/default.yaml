@@ -1,6 +1,6 @@
 project:
   name: "EvidenceLens"
-  version: "0.1.0"
+  version: "1.0.1"
   seed: 42
 
 dataset:

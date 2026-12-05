@@ -6,6 +6,7 @@
 [![Benchmark: BEIR SciFact](https://img.shields.io/badge/Benchmark-BEIR%20SciFact-0F766E)](https://github.com/allenai/scifact)
 [![Research Basis: DOI 10.1145/3582426](https://img.shields.io/badge/DOI-10.1145%2F3582426-1E3A8A)](https://doi.org/10.1145/3582426)
 [![Tests: 19 Passed](https://img.shields.io/badge/Tests-19%20Passed%20%288%20Suites%29-16A34A)](tests)
+[![Release: v1.0.1](https://img.shields.io/badge/Release-v1.0.1-2563EB)](https://github.com/D-vyesh/EvidenceLens/releases/tag/v1.0.1)
 [![License: MIT](https://img.shields.io/badge/License-MIT-475569)](LICENSE)
 
 EvidenceLens is a modular, reproducible scientific Information Retrieval (IR) engine that retrieves relevant biomedical abstracts for natural-language scientific claims and isolates candidate rationale sentences with safe term highlighting. Grounded in the unified lexical–semantic matching framework of **Lin & Lin (ACM TOIS 2023, [`10.1145/3582426`](https://doi.org/10.1145/3582426))**, it pairs a production **BM25 + Contrastive Bi-Encoder + Weighted RRF** pipeline with native single-model **Dense Hybrid Representations (`castorini/dhr`)** and a two-stage batched sentence extractor.
@@ -40,7 +41,7 @@ EvidenceLens resolves both failure modes with a **two-stage architecture** acros
 - **Stage 1 (Abstract Retrieval):** Combines exact sparse lexical signals with contrastive dense representations—either via Weighted Reciprocal Rank Fusion (`BM25 + BGE-small`) or single-model Dense Hybrid Representations (`DeLADE+[CLS]` / `Aggretriever`).
 - **Stage 2 (Candidate Rationale Extraction):** Scores and highlights individual sentences inside the top-$K$ retrieved abstracts using a convex blend of dense cosine similarity and claim-token overlap.
 
-> **Scope Note:** EvidenceLens focuses strictly on **evidence abstract retrieval and candidate rationale sentence ranking** for human verification. Automated claim veracity / NLI classification (`SUPPORTS` / `REFUTES` / `NEI`) is intentionally outside v0.1.0 scope.
+> **Scope Note:** EvidenceLens focuses strictly on **evidence abstract retrieval and candidate rationale sentence ranking** for human verification. Automated claim veracity / NLI classification (`SUPPORTS` / `REFUTES` / `NEI`) is intentionally outside v1.0.1 scope.
 
 ---
 
@@ -255,7 +256,7 @@ EvidenceLens/
 ├── tests/                                # 8 pytest modules (19 unit, integration & Streamlit AppTest cases)
 ├── .streamlit/config.toml                # Disables file watcher inspection of lazy PyTorch modules
 ├── EvidenceLens_IT550_Project_Overview.pptx
-├── pyproject.toml                        # Package metadata (evidencelens v0.1.0) & pytest config
+├── pyproject.toml                        # Package metadata (evidencelens v1.0.1) & pytest config
 └── requirements.txt                      # Exact pinned reproducibility dependencies
 ```
 

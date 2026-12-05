@@ -14,7 +14,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 @dataclass
 class ProjectConfig:
     name: str = "EvidenceLens"
-    version: str = "0.1.0"
+    version: str = "1.0.1"
     seed: int = 42
 
 
