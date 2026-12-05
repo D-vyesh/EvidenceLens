@@ -88,7 +88,7 @@ def _active_config_path() -> Path:
 @st.cache_resource(show_spinner="Loading SciFact corpus, BM25 index, and FAISS dense index...")
 def load_engine(config_path_str: str) -> EvidenceLensEngine:
     engine = EvidenceLensEngine.from_config(config_path_str)
-    engine.warmup()
+    engine.warmup(include_dhr=False)
     return engine
 
 

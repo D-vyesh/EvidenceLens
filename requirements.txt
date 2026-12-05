@@ -1,12 +1,14 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
 beir==2.2.0
 faiss-cpu==1.16.0
 nltk==3.10.3
 numpy==2.4.4
-pandas==2.2.2
+pandas==2.2.3
 pytest==9.0.3
 pytrec_eval-terrier==0.5.10
 PyYAML==6.0.3
 rank-bm25==0.2.2
 sentence-transformers==6.3.0
 streamlit==1.68.0
-torch==2.11.0
+torch==2.11.0+cpu; sys_platform != "darwin"
+torch==2.11.0; sys_platform == "darwin"

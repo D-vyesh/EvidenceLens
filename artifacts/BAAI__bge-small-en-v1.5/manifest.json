@@ -1,0 +1,7 @@
+{
+  "model_name": "BAAI/bge-small-en-v1.5",
+  "fingerprint": "70eacd89b4d08d1e39bce29d25ea501a8fcc5aeec7597e3eb4713a4442cc096f",
+  "index_type": "flat",
+  "num_docs": 5183,
+  "dim": 384
+}

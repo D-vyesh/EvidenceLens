@@ -1,0 +1,8 @@
+{
+  "model_name": "jacklin/DeLADE-CLS-P",
+  "variant": "delade",
+  "fingerprint": "a1c880d1a7c45bab62ae5fd5edbaee746b809cca806f7f4a35f49ece77f58d9c",
+  "num_docs": 5183,
+  "lex_dim": 768,
+  "sem_dim": 128
+}

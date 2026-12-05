@@ -3,8 +3,18 @@ lessons/
 Notebooks/
 generate*
 *Roadmap*
-/data/
-/artifacts/
+
+# Ignore raw archives, non-active models, and checkpoints, while tracking active runtime assets
+/data/*
+!/data/scifact/
+/data/scifact.zip
+
+/artifacts/*
+!/artifacts/BAAI__bge-small-en-v1.5/
+!/artifacts/dhr/
+/artifacts/dhr/*
+!/artifacts/dhr/jacklin__DeLADE-CLS-P/
+**/partial_checkpoint.*
 
 # Python
 __pycache__/

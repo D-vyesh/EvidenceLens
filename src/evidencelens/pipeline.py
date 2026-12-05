@@ -110,11 +110,11 @@ class EvidenceLensEngine:
             dhr_retriever=dhr_retriever,
         )
 
-    def warmup(self) -> None:
+    def warmup(self, *, include_dhr: bool = True) -> None:
         """Pre-load lazy encoder weights so the first interactive query runs at warm latency."""
         if self.dense is not None:
             self.dense.encoder.encode(["warmup"], is_query=True)
-        if self.dhr is not None:
+        if include_dhr and self.dhr is not None:
             self.dhr.encoder._ensure_loaded()
 
     @classmethod
